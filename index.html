@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Desc Formatter</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- React/ReactDOM UMD -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <!-- Babel standalone: 브라우저에서 JSX를 즉석 컴파일 -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+      body{margin:0;background:#f9fafb;font-family:system-ui,-apple-system,Segoe UI,Roboto,Apple Color Emoji,Segoe UI Emoji}
+      .container{max-width:1100px;margin:0 auto;padding:24px}
+      .card{background:#fff;border:1px solid #e5e7eb;border-radius:16px;box-shadow:0 1px 2px rgba(0,0,0,.05);padding:16px}
+      textarea{width:100%;min-height:320px;border:1px solid #e5e7eb;border-radius:12px;padding:12px;outline:none}
+      pre{white-space:pre-wrap;word-break:break-word;border:1px solid #e5e7eb;border-radius:12px;padding:12px;background:#f3f4f6}
+      .grid{display:grid;gap:16px;grid-template-columns:1fr}
+      @media (min-width:900px){.grid{grid-template-columns:1fr 1fr}}
+      .btn{background:#4f46e5;color:#fff;border:none;border-radius:12px;padding:8px 12px;cursor:pointer}
+      .btn:hover{background:#4338ca}
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+<script type="text/babel">
+  const TERMINATORS = /[.!?！？。｡…‥]+/;
+  const CLOSERS = /["'”’）)\]\}〉》」』】]+/;
+  const SENTENCE_RE = new RegExp(
+    `(.+?${TERMINATORS.source}(?:\\s*${CLOSERS.source})?)(?=\\s|$)`,
+    "gs"
+  );
+
+  const ltrim = (s) => s.replace(/^\s+/, "");
+
+  // 👇 쉼표 보정 유틸
+  function adjustCutNearComma(str, cut) {
+    const windowStart = Math.max(0, cut - 3);
+    const windowEnd = Math.min(str.length - 1, cut + 3);
+    let nearest = -1;
+    for (let i = windowStart; i <= windowEnd; i++) {
+      const ch = str[i];
+      if (ch === "," || ch === "，" || ch === "、") {
+        if (nearest === -1 || Math.abs(i - cut) < Math.abs(nearest - cut)) {
+          nearest = i;
+        }
+      }
+    }
+    if (nearest !== -1) {
+      // 쉼표 '뒤'에서 절단
+      return { splitAt: nearest + 1, usedComma: true };
+    }
+    return { splitAt: cut, usedComma: false };
+  }
+
+  // 👇 임계값 기본 20, 나머지 로직 동일
+  function splitRecursivelyAfterThreshold(text, threshold = 20) {
+    const out = [];
+    let cur = text;
+    while (cur.length >= threshold) {
+      let spaceCut = -1;
+      for (let i = threshold; i < cur.length; i++) {
+        if (/\s/.test(cur[i])) { spaceCut = i; break; }
+      }
+      if (spaceCut === -1) break;
+
+      // 공백 컷 지점을 쉼표 규칙으로 보정
+      const { splitAt, usedComma } = adjustCutNearComma(cur, spaceCut);
+
+      const left = cur.slice(0, splitAt);
+      // 쉼표를 썼으면 splitAt이 이미 쉼표 '뒤'라서 그대로,
+      // 공백 컷이면 공백 하나를 넘기고 좌측 공백은 정리
+      const rightStart = usedComma ? splitAt : spaceCut + 1;
+      const right = ltrim(cur.slice(rightStart));
+
+      out.push(left);
+      cur = right;
+    }
+    if (cur.trim().length > 0) out.push(cur);
+    return out;
+  }
+
+  function transform(input) {
+    if (!input || input.trim() === "") return "";
+    const lines = [];
+    for (const m of input.matchAll(SENTENCE_RE)) {
+      const sentence = ltrim(m[1]);
+      const chunks = splitRecursivelyAfterThreshold(sentence, 20); // ← 20자로 변경
+      for (const c of chunks) lines.push("/desc " + ltrim(c));
+    }
+    return lines.join("\n");
+  }
+
+      function useThrottleTransform(value, fn, interval = 1000) {
+        const [result, setResult] = React.useState(fn(value));
+        const timerRef = React.useRef(null);
+        const latestValue = React.useRef(value);
+        const pending = React.useRef(false);
+
+        React.useEffect(() => {
+          latestValue.current = value;
+          pending.current = true;
+
+          const run = () => {
+            setResult(fn(latestValue.current));
+            pending.current = false;
+            timerRef.current = window.setTimeout(() => {
+              timerRef.current = null;
+              if (pending.current) schedule();
+            }, interval);
+          };
+          const schedule = () => {
+            if (timerRef.current == null) run();
+          };
+          schedule();
+          return () => {
+            if (timerRef.current != null) {
+              clearTimeout(timerRef.current);
+              timerRef.current = null;
+            }
+          };
+        }, [value, fn, interval]);
+
+        return result;
+      }
+
+      function App() {
+        const [input, setInput] = React.useState(
+          '"가나다라." (가나다)!  가나다?)\n이 문장은 스무자 이상 이어져서 15자 이후 첫 공백마다 계속 잘려야 합니다.'
+        );
+        const output = useThrottleTransform(input, transform, 1000);
+
+        const onCopy = async () => {
+          try { await navigator.clipboard.writeText(output); }
+          catch (e) { console.error("Clipboard copy failed", e); }
+        };
+
+        return (
+          <div className="container">
+            <h1 style={{fontSize:20, fontWeight:600, marginBottom:12}}>Desc Formatter</h1>
+            <p style={{color:"#4b5563", fontSize:13, marginBottom:24}}>
+              좌측 입력 → 우측 결과. 최소 1초 간격으로 갱신됩니다.
+            </p>
+
+            <div className="grid">
+              <div className="card">
+                <div style={{display:"flex", justifyContent:"space-between", marginBottom:8}}>
+                  <span style={{fontWeight:500}}>입력</span>
+                  <span style={{fontSize:12, color:"#6b7280"}}>{input.length} chars</span>
+                </div>
+                <textarea
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder="여기에 텍스트를 입력하세요"
+                />
+              </div>
+
+              <div className="card">
+                <div style={{display:"flex", justifyContent:"space-between", marginBottom:8}}>
+                  <span style={{fontWeight:500}}>변환 결과</span>
+                  <div style={{display:"flex", gap:8}}>
+                    <span style={{fontSize:12, color:"#6b7280"}}>{output.split("\n").length} lines</span>
+                    <button className="btn" onClick={onCopy}>복사</button>
+                  </div>
+                </div>
+                <pre>{output}</pre>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+    </script>
+  </body>
+</html>
